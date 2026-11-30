@@ -56,7 +56,7 @@ jobs:
         with:
           toolchain: 1.100.0
           components: rustfmt, clippy
-      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: nextest
       - run: cargo check --locked
@@ -106,7 +106,7 @@ jobs:
           rm -rf dist target/wheels
           rm -f jira-cli-*.tar.gz jira-cli-*.tar.gz.sha256
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - name: Install maturin and zig
         # Install into a shared venv so cargo-zigbuild and maturin both find
         # ziglang without requiring privileged system package installation.
@@ -171,7 +171,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - name: Install maturin
         shell: bash
         run: |
@@ -245,7 +245,7 @@ jobs:
         run: echo "Skipping crates.io publishing as requested"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
       - name: Publish to PyPI
         # actions/upload-artifact preserves the `dist/` prefix from the build
