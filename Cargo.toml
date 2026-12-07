@@ -19,7 +19,7 @@ clap = { version = "4", features = ["derive", "env"] }
 clap_complete = "4"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "multipart"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = "1.0.157"
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "sync"] }
 toml = "1.2"
 unicode-width = "0.2"
