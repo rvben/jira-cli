@@ -65,8 +65,8 @@ jobs:
   build:
     needs: test
     timeout-minutes: 60
-    # Guard: self-hosted runners only execute on trusted events (tag push,
-    # workflow_dispatch). Fork PRs must never dispatch jobs to self-hosted.
+    # Guard: release builds only run on trusted events (tag push,
+    # workflow_dispatch), never for pull requests.
     if: github.event_name != 'pull_request'
     strategy:
       matrix:
@@ -76,20 +76,12 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
           - target: x86_64-apple-darwin
-            os: [self-hosted, macOS, ARM64]
+            os: macos-latest
           - target: aarch64-apple-darwin
-            os: [self-hosted, macOS, ARM64]
+            os: macos-latest
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # Preserve target/ between runs on self-hosted runners for cargo
-          # incremental rebuild. GitHub-hosted runners start clean each job
-          # regardless of this setting, so this only affects self-hosted.
-          clean: false
-      - name: Isolate Cargo cache
-        shell: bash
-        run: echo "CARGO_HOME=${RUNNER_TEMP}/cargo-home-${GITHUB_RUN_ID}-${{ matrix.target }}" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: 1.100.0
@@ -98,13 +90,6 @@ jobs:
       - name: Install cargo-zigbuild
         if: matrix.target == 'aarch64-unknown-linux-gnu'
         run: cargo install --locked cargo-zigbuild --version 0.23.2
-      - name: Clean stale build outputs
-        # Both macOS targets share a persistent workspace.
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          rm -rf dist target/wheels
-          rm -f jira-cli-*.tar.gz jira-cli-*.tar.gz.sha256
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - name: Install maturin and zig
@@ -136,7 +121,8 @@ jobs:
           esac
       - name: Build binary (arm64 linux via cargo-zigbuild)
         # Target glibc 2.28 for distro compatibility. Keep host build outputs
-        # separate from files owned by the manylinux container.
+        # separate from root-owned files the manylinux container leaves in
+        # target/ earlier in this job.
         if: matrix.target == 'aarch64-unknown-linux-gnu'
         env:
           CARGO_TARGET_DIR: target-host
