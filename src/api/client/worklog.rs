@@ -109,6 +109,9 @@ pub(super) fn normalize_started(input: &str) -> Result<String, ApiError> {
         "+0000".to_owned()
     } else {
         let (sign, hm) = zone.split_at(1);
+        if !matches!(sign, "+" | "-") {
+            return Err(invalid("expected Z alone or an offset like +01:00"));
+        }
         let hm = digits(hm, &[2, 2], ':')
             .or_else(|| digits(hm, &[4], ':').map(|v| vec![v[0] / 100, v[0] % 100]))
             .ok_or_else(|| invalid("expected the offset as +HH:MM or +HHMM"))?;
@@ -200,6 +203,8 @@ mod tests {
             "2024-01-15T09:00+15:00",
             "2024-01-15T09:00.5Z",
             "15-01-2024T09:00Z",
+            "2024-01-15T09:00Z0100",
+            "2024-01-15T09:00z01:00",
             "yesterday",
         ] {
             assert!(normalize_started(bad).is_err(), "{bad:?}");
