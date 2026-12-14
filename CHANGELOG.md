@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.4.25](https://github.com/rvben/jira-cli/compare/v0.4.24...v0.4.25) - 2026-12-14
+
+### Added
+
+- **issues**: report resolution and status history ([3e8e393](https://github.com/rvben/jira-cli/commit/3e8e393587a314ecce78940f1c5d0a81c03003b5))
+
+### Fixed
+
+- **worklog**: reject a zone letter followed by an offset in --started ([6bd6e9e](https://github.com/rvben/jira-cli/commit/6bd6e9e0887878ca94a7fcbdffb9e0e084408db5))
+
 ## [0.4.24](https://github.com/rvben/jira-cli/compare/v0.4.23...v0.4.24) - 2026-11-19
 
 ### Added
