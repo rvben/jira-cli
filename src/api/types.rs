@@ -94,6 +94,11 @@ pub struct IssueFields {
     pub versions: Option<Vec<Version>>,
     pub created: Option<String>,
     pub updated: Option<String>,
+    /// How the issue was resolved. `None` while it is unresolved.
+    pub resolution: Option<ResolutionField>,
+    /// When the issue was resolved (API field name: `resolutiondate`).
+    #[serde(rename = "resolutiondate")]
+    pub resolved: Option<String>,
     pub comment: Option<CommentList>,
     #[serde(rename = "issuelinks")]
     pub issue_links: Option<Vec<IssueLink>>,
@@ -141,6 +146,46 @@ pub struct UserField {
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct PriorityField {
     pub name: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct ResolutionField {
+    pub name: String,
+}
+
+/// One entry of an issue's changelog: the fields a single edit changed.
+#[derive(Debug, Deserialize, Clone)]
+pub struct ChangelogEntry {
+    pub id: String,
+    /// Absent when the user was removed or the change was made anonymously.
+    pub author: Option<UserField>,
+    pub created: String,
+    pub items: Vec<ChangelogItem>,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct ChangelogItem {
+    /// The field's display name, which a custom field may share with a system one.
+    pub field: String,
+    /// The field's id, such as `status` or `customfield_10020`. Data Center
+    /// leaves it out.
+    #[serde(rename = "fieldId")]
+    pub field_id: Option<String>,
+    /// `jira` for a system field, `custom` for a custom one.
+    pub fieldtype: Option<String>,
+    #[serde(rename = "fromString")]
+    pub from_string: Option<String>,
+    #[serde(rename = "toString")]
+    pub to_string: Option<String>,
+}
+
+/// One move of an issue from one status to another.
+#[derive(Debug, Clone)]
+pub struct StatusChange {
+    pub at: String,
+    pub author: Option<UserField>,
+    pub from: Option<String>,
+    pub to: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]

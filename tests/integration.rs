@@ -236,7 +236,7 @@ async fn get_issue_includes_components() {
         .and(path("/rest/api/3/issue/PROJ-1"))
         .and(query_param(
             "fields",
-            "summary,status,assignee,reporter,priority,issuetype,parent,description,labels,components,fixVersions,versions,created,updated,comment,issuelinks",
+            "summary,status,assignee,reporter,priority,issuetype,parent,description,labels,components,fixVersions,versions,created,updated,resolution,resolutiondate,comment,issuelinks",
         ))
         .respond_with(ResponseTemplate::new(200).set_body_json(fixture))
         .expect(1)
@@ -268,7 +268,7 @@ async fn get_issue_includes_fix_versions() {
         .and(path("/rest/api/3/issue/PROJ-1"))
         .and(query_param(
             "fields",
-            "summary,status,assignee,reporter,priority,issuetype,parent,description,labels,components,fixVersions,versions,created,updated,comment,issuelinks",
+            "summary,status,assignee,reporter,priority,issuetype,parent,description,labels,components,fixVersions,versions,created,updated,resolution,resolutiondate,comment,issuelinks",
         ))
         .respond_with(ResponseTemplate::new(200).set_body_json(fixture))
         .expect(1)
@@ -5150,4 +5150,387 @@ async fn read_only_search_accepts_normalized_host_spellings() {
             .issues
             .is_empty()
     );
+}
+
+// ── issues history ────────────────────────────────────────────────────────────
+
+/// A changelog entry holding one status move. Its id is its timestamp and
+/// move, so the same move built twice is the same entry.
+fn status_move(created: &str, from: &str, to: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": format!("{created} {from} {to}"), "created": created,
+        "author": { "displayName": "Alice", "accountId": "abc123" },
+        "items": [{ "field": "status", "fieldtype": "jira", "fromString": from, "toString": to }]
+    })
+}
+
+fn moves(history: &[jira_cli::api::StatusChange]) -> Vec<(&str, &str)> {
+    history
+        .iter()
+        .map(|c| (c.from.as_deref().unwrap(), c.to.as_deref().unwrap()))
+        .collect()
+}
+
+#[tokio::test]
+async fn status_history_follows_every_cloud_changelog_page() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/PROJ-1/changelog"))
+        .and(query_param("startAt", "0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "startAt": 0, "maxResults": 2, "total": 3, "isLast": false,
+            "values": [
+                status_move("2024-01-16T09:00:00.000+0000", "To Do", "In Progress"),
+                status_move("2024-01-17T09:00:00.000+0000", "In Progress", "Review"),
+            ]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/PROJ-1/changelog"))
+        .and(query_param("startAt", "2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "startAt": 2, "maxResults": 2, "total": 3, "isLast": true,
+            "values": [status_move("2024-01-18T09:00:00.000+0000", "Review", "Done")]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let history = test_client(&server).status_history("PROJ-1").await.unwrap();
+    assert_eq!(
+        moves(&history),
+        [
+            ("To Do", "In Progress"),
+            ("In Progress", "Review"),
+            ("Review", "Done")
+        ]
+    );
+    assert_eq!(history[2].at, "2024-01-18T09:00:00.000+0000");
+}
+
+#[tokio::test]
+async fn status_history_reads_the_expanded_changelog_on_data_center() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/2/issue/PROJ-1"))
+        .and(query_param("expand", "changelog"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "10001", "key": "PROJ-1",
+            "changelog": {
+                "startAt": 0, "maxResults": 2, "total": 2,
+                "histories": [
+                    status_move("2024-01-16T09:00:00.000+0000", "Open", "In Progress"),
+                    status_move("2024-01-18T09:00:00.000+0000", "In Progress", "Closed"),
+                ]
+            }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let history = test_client_v2(&server)
+        .status_history("PROJ-1")
+        .await
+        .unwrap();
+    assert_eq!(
+        moves(&history),
+        [("Open", "In Progress"), ("In Progress", "Closed")]
+    );
+}
+
+/// A changelog Jira cut short, or left out, is not a history with fewer moves.
+#[tokio::test]
+async fn status_history_refuses_a_partial_or_missing_data_center_changelog() {
+    for (body, expected) in [
+        (
+            serde_json::json!({
+                "id": "10001", "key": "PROJ-1",
+                "changelog": {
+                    "startAt": 0, "total": 5,
+                    "histories": [status_move("2024-01-16T09:00:00.000+0000", "Open", "Closed")]
+                }
+            }),
+            "1 of 5 changelog entries",
+        ),
+        (
+            serde_json::json!({ "id": "10001", "key": "PROJ-1" }),
+            "no changelog",
+        ),
+        (
+            serde_json::json!({
+                "id": "10001", "key": "PROJ-1",
+                "changelog": {
+                    "startAt": 1, "total": 1,
+                    "histories": [status_move("2024-01-16T09:00:00.000+0000", "Open", "Closed")]
+                }
+            }),
+            "from offset 1 instead of 0",
+        ),
+        (
+            serde_json::json!({
+                "id": "10001", "key": "PROJ-1",
+                "changelog": {
+                    "startAt": 0, "total": 1,
+                    "histories": [status_move("last Tuesday", "Open", "Closed")]
+                }
+            }),
+            "timestamp `last Tuesday`",
+        ),
+        (
+            serde_json::json!({
+                "id": "10001", "key": "PROJ-1",
+                "changelog": {
+                    "startAt": 0, "total": 2,
+                    "histories": [
+                        status_move("2024-01-16T09:00:00.000+0000", "Open", "Closed"),
+                        status_move("2024-01-16T09:00:00.000+0000", "Open", "Closed"),
+                    ]
+                }
+            }),
+            "more than once",
+        ),
+        // Nothing says whether this "status" is the workflow status.
+        (
+            serde_json::json!({
+                "id": "10001", "key": "PROJ-1",
+                "changelog": {
+                    "startAt": 0, "total": 1,
+                    "histories": [{
+                        "id": "7", "created": "2024-01-16T09:00:00.000+0000",
+                        "items": [{ "field": "status", "fromString": "Open", "toString": "Closed" }]
+                    }]
+                }
+            }),
+            "workflow status or a custom field",
+        ),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/rest/api/2/issue/PROJ-1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&server)
+            .await;
+        let error = test_client_v2(&server)
+            .status_history("PROJ-1")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+}
+
+/// Data Center documents no order for an expanded changelog, so the order comes
+/// from the instants, offsets included: 12:00 at +0500 is before 09:00 UTC.
+#[tokio::test]
+async fn status_history_orders_changes_by_instant() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/2/issue/PROJ-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "10001", "key": "PROJ-1",
+            "changelog": {
+                "startAt": 0, "maxResults": 3, "total": 3,
+                "histories": [
+                    status_move("2024-01-18T09:00:00.000+0000", "Review", "Closed"),
+                    status_move("2024-01-16T09:00:00.000+0000", "In Progress", "Review"),
+                    status_move("2024-01-16T12:00:00.000+0500", "Open", "In Progress"),
+                ]
+            }
+        })))
+        .mount(&server)
+        .await;
+
+    let history = test_client_v2(&server)
+        .status_history("PROJ-1")
+        .await
+        .unwrap();
+    assert_eq!(
+        moves(&history),
+        [
+            ("Open", "In Progress"),
+            ("In Progress", "Review"),
+            ("Review", "Closed")
+        ]
+    );
+}
+
+/// Each second page leaves the history short of what the first page promised:
+/// it ends early, claims to be the last, or repeats the first page.
+#[tokio::test]
+async fn status_history_refuses_a_cloud_changelog_it_cannot_read_in_full() {
+    let first = status_move("2024-01-16T09:00:00.000+0000", "To Do", "In Progress");
+    for (second_page, expected) in [
+        (
+            serde_json::json!({ "startAt": 1, "total": 3, "isLast": false, "values": [] }),
+            "empty changelog page after 1 entries",
+        ),
+        (
+            serde_json::json!({
+                "startAt": 1, "total": 3, "isLast": true,
+                "values": [status_move("2024-01-17T09:00:00.000+0000", "In Progress", "Review")]
+            }),
+            "2 of 3 changelog entries",
+        ),
+        (
+            serde_json::json!({
+                "startAt": 0, "total": 2, "isLast": true, "values": [first.clone()]
+            }),
+            "from offset 0 instead of 1",
+        ),
+        // The total the first page reported still binds a page reporting less.
+        (
+            serde_json::json!({
+                "startAt": 1, "total": 2, "isLast": true,
+                "values": [status_move("2024-01-17T09:00:00.000+0000", "In Progress", "Review")]
+            }),
+            "2 of 3 changelog entries",
+        ),
+        // The first page again, under the offset that was asked for.
+        (
+            serde_json::json!({
+                "startAt": 1, "total": 3, "isLast": false, "values": [first.clone()]
+            }),
+            "more than once",
+        ),
+        // A blank field type does not say the change is to a custom field.
+        (
+            serde_json::json!({
+                "startAt": 1, "total": 3, "isLast": true,
+                "values": [status_move("2024-01-17T09:00:00.000+0000", "In Progress", "Review"), {
+                    "id": "7", "created": "2024-01-18T09:00:00.000+0000",
+                    "items": [{
+                        "field": "status", "fieldId": "", "fieldtype": "",
+                        "fromString": "Review", "toString": "Done"
+                    }]
+                }]
+            }),
+            "workflow status or a custom field",
+        ),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/rest/api/3/issue/PROJ-1/changelog"))
+            .and(query_param("startAt", "0"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "startAt": 0, "total": 3, "isLast": false, "values": [first.clone()]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/rest/api/3/issue/PROJ-1/changelog"))
+            .and(query_param("startAt", "1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(second_page))
+            .mount(&server)
+            .await;
+        let error = test_client(&server)
+            .status_history("PROJ-1")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+}
+
+/// `isLast` decides where a Cloud changelog ends: a total already reached does
+/// not end it early, so an entry added during the walk is still read.
+#[tokio::test]
+async fn status_history_reads_on_until_cloud_marks_the_last_page() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/PROJ-1/changelog"))
+        .and(query_param("startAt", "0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "startAt": 0, "total": 1, "isLast": false,
+            "values": [status_move("2024-01-16T09:00:00.000+0000", "To Do", "In Progress")]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/PROJ-1/changelog"))
+        .and(query_param("startAt", "1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "startAt": 1, "total": 2, "isLast": true,
+            "values": [status_move("2024-01-17T09:00:00.000+0000", "In Progress", "Done")]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let history = test_client(&server).status_history("PROJ-1").await.unwrap();
+    assert_eq!(
+        moves(&history),
+        [("To Do", "In Progress"), ("In Progress", "Done")]
+    );
+}
+
+/// Where a page starts, how many entries exist and whether more follow are
+/// what make a changelog complete. A response without one of them is not read
+/// as a history, whatever entries it carries.
+#[tokio::test]
+async fn status_history_refuses_a_changelog_without_its_paging_facts() {
+    let entry = status_move("2024-01-16T09:00:00.000+0000", "To Do", "Done");
+    for (page, missing) in [
+        (
+            serde_json::json!({ "total": 1, "isLast": true, "values": [entry.clone()] }),
+            "startAt",
+        ),
+        (
+            serde_json::json!({ "startAt": 0, "isLast": true, "values": [entry.clone()] }),
+            "total",
+        ),
+        (
+            serde_json::json!({ "startAt": 0, "total": 1, "values": [entry.clone()] }),
+            "isLast",
+        ),
+        (
+            serde_json::json!({
+                "startAt": 0, "total": 0, "nextPage": "http://example.invalid/next", "values": []
+            }),
+            "isLast",
+        ),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/rest/api/3/issue/PROJ-1/changelog"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page))
+            .mount(&server)
+            .await;
+        let error = test_client(&server)
+            .status_history("PROJ-1")
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains(&format!("has no `{missing}`")),
+            "{error}"
+        );
+    }
+
+    for (changelog, missing) in [
+        (
+            serde_json::json!({ "total": 1, "histories": [entry.clone()] }),
+            "startAt",
+        ),
+        (
+            serde_json::json!({ "startAt": 0, "histories": [entry.clone()] }),
+            "total",
+        ),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/rest/api/2/issue/PROJ-1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "10001", "key": "PROJ-1", "changelog": changelog
+            })))
+            .mount(&server)
+            .await;
+        let error = test_client_v2(&server)
+            .status_history("PROJ-1")
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains(&format!("has no `{missing}`")),
+            "{error}"
+        );
+    }
 }

@@ -6,8 +6,9 @@ use serde_json::{Value, json};
 use wiremock::matchers::{any, body_json, query_param};
 
 const EPIC_LINK_SCHEMA: &str = "com.pyxis.greenhopper.jira:gh-epic-link";
-const DETAIL_FIELDS: &str = "summary,status,assignee,reporter,priority,issuetype,parent,description,labels,components,fixVersions,versions,created,updated,comment,issuelinks";
-const SEARCH_FIELDS: &str = "summary,status,assignee,priority,issuetype,parent,created,updated";
+const DETAIL_FIELDS: &str = "summary,status,assignee,reporter,priority,issuetype,parent,description,labels,components,fixVersions,versions,created,updated,resolution,resolutiondate,comment,issuelinks";
+const SEARCH_FIELDS: &str =
+    "summary,status,assignee,priority,issuetype,parent,created,updated,resolution,resolutiondate";
 
 fn run_v2(server: &MockServer, args: &[&str]) -> std::process::Output {
     let dir = TempDir::new().unwrap();

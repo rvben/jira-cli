@@ -9,6 +9,7 @@ use super::ApiError;
 use super::AuthType;
 use super::types::*;
 
+mod changelog;
 mod derived;
 mod hierarchy;
 mod metadata;
@@ -111,7 +112,7 @@ pub struct JiraClient {
     story_point_field_ids: tokio::sync::OnceCell<Vec<String>>,
 }
 
-const SEARCH_FIELDS: [&str; 8] = [
+const SEARCH_FIELDS: [&str; 10] = [
     "summary",
     "status",
     "assignee",
@@ -120,8 +121,10 @@ const SEARCH_FIELDS: [&str; 8] = [
     "parent",
     "created",
     "updated",
+    "resolution",
+    "resolutiondate",
 ];
-const ISSUE_DETAIL_FIELDS: [&str; 16] = [
+const ISSUE_DETAIL_FIELDS: [&str; 18] = [
     "summary",
     "status",
     "assignee",
@@ -136,6 +139,8 @@ const ISSUE_DETAIL_FIELDS: [&str; 16] = [
     "versions",
     "created",
     "updated",
+    "resolution",
+    "resolutiondate",
     "comment",
     "issuelinks",
 ];

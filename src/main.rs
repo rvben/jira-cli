@@ -299,6 +299,12 @@ enum IssuesCommand {
         key: String,
     },
 
+    /// List an issue's status changes, oldest first
+    History {
+        /// Issue key (e.g. PROJ-123)
+        key: String,
+    },
+
     /// Show a single issue in detail
     Show {
         /// Issue key (e.g. PROJ-123)
@@ -1257,6 +1263,7 @@ async fn dispatch(
             IssuesCommand::Comments { key } => {
                 commands::issues::comments(client, out, &key).await?
             }
+            IssuesCommand::History { key } => commands::issues::history(client, out, &key).await?,
             IssuesCommand::Show { key, open } => {
                 commands::issues::show(client, out, &key, open).await?
             }
@@ -1728,6 +1735,7 @@ fn schema_json() -> serde_json::Value {
         ("issues list", false),
         ("issues mine", false),
         ("issues comments", false),
+        ("issues history", false),
         ("issues show", false),
         ("issues create", true),
         ("issues create-meta", false),
@@ -1830,6 +1838,10 @@ fn schema_json() -> serde_json::Value {
         "description": "Key of the epic the issue belongs to directly. Cloud: the parent when it is at the epic hierarchy level. Data Center/Server: the Epic Link value, so a subtask whose parent is an epic shows that epic under `parent` and null here. Null when not in an epic"});
     let story_points_field = serde_json::json!({"name": "storyPoints", "type": "number", "nullable": true, "optional": true,
         "description": "Story points as Jira stores them (integer or decimal). Null when the issue has no estimate. Absent when the site has no story points field (Jira Software's estimate field, or a number field named \"Story Points\"), or when story_points_field is unset and field discovery failed"});
+    let resolution_field = serde_json::json!({"name": "resolution", "type": "string", "nullable": true,
+        "description": "Name of the resolution, e.g. \"Done\" or \"Won't Do\". Null while the issue is unresolved"});
+    let resolved_field = serde_json::json!({"name": "resolved", "type": "string", "nullable": true,
+        "description": "When the issue was resolved (Jira's resolutiondate). Null while the issue is unresolved"});
     // Element shape shared by `issues list`, `issues mine` and `search`.
     let issue_summary_fields = serde_json::json!([
         {"name": "key", "type": "string", "description": "Issue key (e.g. PROJ-123)"},
@@ -1844,7 +1856,9 @@ fn schema_json() -> serde_json::Value {
         epic_field.clone(),
         story_points_field.clone(),
         {"name": "created", "type": "string", "nullable": true},
-        {"name": "updated", "type": "string", "nullable": true}
+        {"name": "updated", "type": "string", "nullable": true},
+        resolution_field.clone(),
+        resolved_field.clone()
     ]);
     let issue_type_fields = serde_json::json!([
         {"name":"id","type":"string","nullable":true},
@@ -1909,10 +1923,21 @@ fn schema_json() -> serde_json::Value {
                     {"name": "inwardIssue", "type": "object", "nullable": true, "fields": linked_issue_fields}
                 ]},
                 {"name": "created", "type": "string", "nullable": true},
-                {"name": "updated", "type": "string", "nullable": true}
+                {"name": "updated", "type": "string", "nullable": true},
+                resolution_field,
+                resolved_field
             ]),
         ),
         ("issues comments", comment_fields),
+        (
+            "issues history",
+            serde_json::json!([
+                {"name": "at", "type": "string", "description": "When the status changed"},
+                {"name": "author", "type": "object", "nullable": true, "fields": user_fields, "description": "Who changed it; null when Jira reports no user"},
+                {"name": "from", "type": "string", "nullable": true, "description": "Status name before the change"},
+                {"name": "to", "type": "string", "nullable": true, "description": "Status name after the change"}
+            ]),
+        ),
         (
             "issues create",
             serde_json::json!([
@@ -2825,6 +2850,15 @@ fn walk_commands(
                     schema_args::output_schema(&write_preview_fields())
                 ]}),
             );
+        } else if base_path == "issues history" {
+            entry.insert("stdout_schema".into(), serde_json::json!({
+                "type":"object", "required":["issue","total","changes"], "additionalProperties":false,
+                "properties":{
+                    "issue":{"type":"string"},
+                    "total":{"type":"integer"},
+                    "changes":{"type":"array","items":schema_args::output_schema(&output_fields[base_path.as_str()])}
+                }
+            }));
         } else if base_path == "sprints list" {
             entry.insert("stdout_schema".into(), serde_json::json!({
                 "type":"object", "required":["total","sprints","warnings"], "additionalProperties":false,

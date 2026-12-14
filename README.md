@@ -238,6 +238,7 @@ jira issues list --fields key,summary,parent,epic
 
 # Show
 jira issues show MYAPP-123
+jira issues history MYAPP-123             # status changes, oldest first
 jira version                              # also available as jira --version
 
 # Discover the create screen before choosing fields
@@ -358,6 +359,14 @@ boards estimate with to settle that, or to use a differently named field:
 [default]
 story_points_field = "customfield_10016"   # `jira fields list --custom` shows IDs
 ```
+
+Issue JSON also carries `resolution` (its name, such as `Done`) and `resolved`
+(Jira's resolution date). Both are `null` while an issue is unresolved, which
+includes issues in a done status whose workflow sets no resolution. For when an
+issue actually changed status, `issues history` lists every status change with
+its time, author and the status names before and after. It reads the changelog
+endpoint on Cloud and the expanded changelog on Data Center, and fails rather
+than report a history Jira returned only part of.
 
 `issues update --type` changes an issue's type by name or ID within one
 hierarchy level, for example Task to Story. Jira applies it only when both

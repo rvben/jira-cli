@@ -150,6 +150,58 @@ pub async fn comments(client: &JiraClient, out: &OutputConfig, key: &str) -> Res
     Ok(())
 }
 
+/// List an issue's status changes, oldest first.
+pub async fn history(client: &JiraClient, out: &OutputConfig, key: &str) -> Result<(), ApiError> {
+    let changes = client.status_history(key).await?;
+
+    if out.json {
+        let changes_json: Vec<serde_json::Value> = changes
+            .iter()
+            .map(|c| {
+                serde_json::json!({
+                    "at": c.at,
+                    "author": user_to_json(c.author.as_ref()),
+                    "from": c.from,
+                    "to": c.to,
+                })
+            })
+            .collect();
+        out.print_data(
+            &serde_json::to_string_pretty(&serde_json::json!({
+                "issue": key,
+                "total": changes.len(),
+                "changes": changes_json,
+            }))
+            .expect("failed to serialize JSON"),
+        );
+    } else if changes.is_empty() {
+        out.print_message(&format!("No status changes on {key}."));
+    } else {
+        out.print_message(&format!("Status changes on {key} ({}):", changes.len()));
+        let when: Vec<String> = changes.iter().map(|c| format_instant(&c.at)).collect();
+        let moves: Vec<String> = changes
+            .iter()
+            .map(|c| {
+                format!(
+                    "{} -> {}",
+                    c.from.as_deref().unwrap_or("-"),
+                    c.to.as_deref().unwrap_or("-")
+                )
+            })
+            .collect();
+        let when_w = when.iter().map(|w| w.chars().count()).max().unwrap_or(0);
+        let moves_w = moves.iter().map(|m| m.chars().count()).max().unwrap_or(0);
+        for ((when, moved), change) in when.iter().zip(&moves).zip(&changes) {
+            let author = change
+                .author
+                .as_ref()
+                .map_or("-", |a| a.display_name.as_str());
+            println!("  {when:<when_w$}  {moved:<moves_w$}  {author}");
+        }
+    }
+    Ok(())
+}
+
 struct PageInfo {
     total: Option<usize>,
     start_at: usize,
@@ -1282,6 +1334,12 @@ fn write_issue_detail<W: std::io::Write>(out: &mut W, issue: &Issue) -> std::io:
     if let Some(ref updated) = issue.fields.updated {
         writeln!(out, "  Updated:    {}", format_date(updated))?;
     }
+    if let Some(ref resolution) = issue.fields.resolution {
+        writeln!(out, "  Resolution: {}", resolution.name)?;
+    }
+    if let Some(ref resolved) = issue.fields.resolved {
+        writeln!(out, "  Resolved:   {}", format_date(resolved))?;
+    }
 
     let desc = display_text(issue.fields.description.as_ref(), 2, color);
     if !desc.is_empty() {
@@ -1383,7 +1441,7 @@ pub(crate) fn user_to_json(user: Option<&UserField>) -> serde_json::Value {
 }
 
 /// Keys of an `issue_to_json` object: the names `--fields` accepts.
-pub(crate) const ISSUE_SUMMARY_KEYS: [&str; 13] = [
+pub(crate) const ISSUE_SUMMARY_KEYS: [&str; 15] = [
     "key",
     "id",
     "url",
@@ -1397,6 +1455,8 @@ pub(crate) const ISSUE_SUMMARY_KEYS: [&str; 13] = [
     "storyPoints",
     "created",
     "updated",
+    "resolution",
+    "resolved",
 ];
 
 /// Add `storyPoints` when the read looked them up and the site has a field to
@@ -1438,6 +1498,8 @@ pub(crate) fn issue_to_json(issue: &Issue, client: &JiraClient) -> serde_json::V
         "epic": issue.epic,
         "created": issue.fields.created,
         "updated": issue.fields.updated,
+        "resolution": issue.fields.resolution.as_ref().map(|r| r.name.as_str()),
+        "resolved": issue.fields.resolved,
     });
     insert_story_points(&mut json, issue);
     json
@@ -1559,6 +1621,8 @@ pub fn issue_detail_to_json(issue: &Issue, client: &JiraClient) -> serde_json::V
         "description": issue.fields.description.as_ref().map(|_| issue.description_text()),
         "created": issue.fields.created,
         "updated": issue.fields.updated,
+        "resolution": issue.fields.resolution.as_ref().map(|r| r.name.as_str()),
+        "resolved": issue.fields.resolved,
         "comments": comments,
         "issueLinks": issue_links,
     });
@@ -1674,6 +1738,19 @@ fn format_date(s: &str) -> String {
     s.chars().take(10).collect()
 }
 
+/// A Jira timestamp to the minute with its offset, such as
+/// `2024-01-16 09:00 +0100`. Times listed in order need the offset: across a
+/// change of offset the later instant can carry the earlier wall-clock time.
+/// Anything not in Jira's form is shown as it is.
+fn format_instant(s: &str) -> String {
+    match (s.get(..10), s.get(11..16), s.get(23..)) {
+        (Some(date), Some(time), Some(offset)) if !offset.is_empty() => {
+            format!("{date} {time} {offset}")
+        }
+        _ => s.to_owned(),
+    }
+}
+
 /// Width of a table column: the widest cell, but never narrower than the
 /// column header, plus a two-space gap.
 fn col_width(header: &str, cells: impl Iterator<Item = usize>) -> usize {
@@ -1771,6 +1848,21 @@ mod tests {
     use super::*;
     use crate::api::types::{IssueFields, IssueTypeField, StatusField, Version};
 
+    #[test]
+    fn format_instant_keeps_the_zone_that_orders_the_times() {
+        // Two moves around the end of daylight saving: the later one reads
+        // earlier on the clock, and only the offsets tell them apart.
+        assert_eq!(
+            format_instant("2024-10-27T02:55:00.000+0200"),
+            "2024-10-27 02:55 +0200"
+        );
+        assert_eq!(
+            format_instant("2024-10-27T02:05:00.000+0100"),
+            "2024-10-27 02:05 +0100"
+        );
+        assert_eq!(format_instant("some day"), "some day");
+    }
+
     fn issue_fixture(fix: Option<Vec<Version>>, aff: Option<Vec<Version>>) -> Issue {
         Issue {
             id: "10001".into(),
@@ -1797,6 +1889,8 @@ mod tests {
                 versions: aff,
                 created: None,
                 updated: None,
+                resolution: None,
+                resolved: None,
                 comment: None,
                 issue_links: None,
                 parent: None,

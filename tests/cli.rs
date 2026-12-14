@@ -1882,6 +1882,8 @@ fn full_issue() -> serde_json::Value {
             "versions": [{ "id": "3", "name": "0.9" }],
             "created": "2024-01-15T10:00:00.000Z",
             "updated": "2024-01-20T15:30:00.000Z",
+            "resolution": { "id": "10000", "name": "Done" },
+            "resolutiondate": "2024-01-20T15:30:00.000Z",
             "comment": {
                 "comments": [{
                     "id": "10100",
@@ -1954,6 +1956,24 @@ async fn issue_summary_commands_emit_exactly_the_fields_they_declare() {
         assert_json_keys_match_schema(command, &json["items"][0], &[]);
         // Optional in the schema, so present only because the site has the field.
         assert_eq!(json["items"][0]["storyPoints"], 5, "{command}");
+        assert_eq!(json["items"][0]["resolution"], "Done", "{command}");
+        assert_eq!(
+            json["items"][0]["resolved"], "2024-01-20T15:30:00.000Z",
+            "{command}"
+        );
+    }
+
+    // Jira returns only the fields a search names, so each one reported has to
+    // be requested.
+    for request in server.received_requests().await.unwrap() {
+        if request.url.path() != "/rest/api/3/search/jql" {
+            continue;
+        }
+        let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+        let fields = body["fields"].as_array().unwrap();
+        for name in ["resolution", "resolutiondate"] {
+            assert!(fields.iter().any(|f| f == name), "{name} not in {fields:?}");
+        }
     }
 }
 
@@ -1982,6 +2002,24 @@ async fn issues_show_emits_exactly_the_fields_it_declares() {
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_json_keys_match_schema("issues show", &json, &[]);
     assert_eq!(json["storyPoints"], 5);
+    assert_eq!(json["resolution"], "Done");
+    assert_eq!(json["resolved"], "2024-01-20T15:30:00.000Z");
+
+    let requests = server.received_requests().await.unwrap();
+    let read = requests
+        .iter()
+        .find(|r| r.url.path() == "/rest/api/3/issue/PROJ-1")
+        .unwrap();
+    let (_, fields) = read.url.query_pairs().find(|(k, _)| k == "fields").unwrap();
+    let fields: Vec<&str> = fields.split(',').collect();
+    for name in ["resolution", "resolutiondate"] {
+        assert!(fields.contains(&name), "{name} not in {fields:?}");
+    }
+
+    let output = run_jira_against(&server, &["issues", "show", "PROJ-1", "--output", "text"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("  Resolution: Done\n"), "{stdout}");
+    assert!(stdout.contains("  Resolved:   2024-01-20\n"), "{stdout}");
 }
 
 #[tokio::test]
@@ -2471,6 +2509,13 @@ async fn absent_issue_fields_are_null_in_json_and_dashes_only_in_the_table() {
         "an issue with no priority must report null, got: {}",
         item["priority"]
     );
+    for field in ["resolution", "resolved"] {
+        assert!(
+            item.get(field).is_some_and(serde_json::Value::is_null),
+            "an unresolved issue must report a null {field}, got: {:?}",
+            item.get(field)
+        );
+    }
 
     let output = run_jira_against(&server, &["issues", "show", "PROJ-2", "--json"]);
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -2481,6 +2526,8 @@ async fn absent_issue_fields_are_null_in_json_and_dashes_only_in_the_table() {
         "description",
         "parent",
         "epic",
+        "resolution",
+        "resolved",
     ] {
         assert!(
             json.get(field).is_some_and(serde_json::Value::is_null),
@@ -2500,6 +2547,10 @@ async fn absent_issue_fields_are_null_in_json_and_dashes_only_in_the_table() {
     assert!(
         !stdout.contains("Parent:") && !stdout.contains("Epic:"),
         "an issue outside any hierarchy has no Parent or Epic line; got:\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("Resolution:") && !stdout.contains("Resolved:"),
+        "an unresolved issue has no Resolution or Resolved line; got:\n{stdout}"
     );
 }
 
@@ -2523,6 +2574,107 @@ async fn issues_comments_emits_exactly_the_fields_it_declares() {
     );
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_json_keys_match_schema("issues comments", &json["comments"][0], &[]);
+}
+
+/// A Cloud changelog page: two status moves around edits that are not status
+/// moves, one of them to a custom field that shares the name.
+fn changelog_page() -> serde_json::Value {
+    serde_json::json!({
+        "startAt": 0, "maxResults": 100, "total": 4, "isLast": true,
+        "values": [
+            {
+                "id": "1", "created": "2024-01-16T09:00:00.000+0100",
+                "author": { "displayName": "Alice", "accountId": "abc123" },
+                "items": [
+                    { "field": "assignee", "fieldtype": "jira", "fromString": null, "toString": "Alice" },
+                    { "field": "status", "fieldtype": "jira", "fieldId": "status",
+                      "from": "1", "fromString": "To Do", "to": "3", "toString": "In Progress" }
+                ]
+            },
+            {
+                "id": "2", "created": "2024-01-17T09:00:00.000+0100",
+                "author": { "displayName": "Alice", "accountId": "abc123" },
+                "items": [{ "field": "status", "fieldtype": "custom", "fieldId": "customfield_1",
+                            "fromString": "Red", "toString": "Green" }]
+            },
+            {
+                "id": "3", "created": "2024-01-18T09:00:00.000+0100",
+                "author": { "displayName": "Alice", "accountId": "abc123" },
+                "items": [{ "field": "labels", "fieldtype": "jira", "fromString": "", "toString": "backend" }]
+            },
+            {
+                "id": "4", "created": "2024-01-20T15:30:00.000+0100",
+                "items": [{ "field": "status", "fieldtype": "jira", "fieldId": "status",
+                            "from": "3", "fromString": "In Progress", "to": "5", "toString": "Done" }]
+            }
+        ]
+    })
+}
+
+#[tokio::test]
+async fn issues_history_reports_only_status_moves_in_the_declared_shape() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/PROJ-1/changelog"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(changelog_page()))
+        .mount(&server)
+        .await;
+
+    let output = run_jira_against(&server, &["issues", "history", "PROJ-1", "--json"]);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({
+            "issue": "PROJ-1",
+            "total": 2,
+            "changes": [
+                {
+                    "at": "2024-01-16T09:00:00.000+0100",
+                    "author": { "displayName": "Alice", "accountId": "abc123" },
+                    "from": "To Do", "to": "In Progress"
+                },
+                {
+                    "at": "2024-01-20T15:30:00.000+0100",
+                    "author": null,
+                    "from": "In Progress", "to": "Done"
+                }
+            ]
+        })
+    );
+    for change in json["changes"].as_array().unwrap() {
+        assert_json_keys_match_schema("issues history", change, &[]);
+    }
+    // The declared document schema covers the envelope too, and holds a
+    // mistyped or renamed key to account.
+    let schema = serde_json::from_slice::<serde_json::Value>(
+        &run_jira_against(&server, &["schema", "--command", "issues history"]).stdout,
+    )
+    .unwrap();
+    let validator = jsonschema::validator_for(&schema["stdout_schema"]).unwrap();
+    assert!(validator.is_valid(&json), "{}", schema["stdout_schema"]);
+    let mut renamed = json.clone();
+    renamed["items"] = renamed["changes"].take();
+    assert!(!validator.is_valid(&renamed));
+    let mut mistyped = json.clone();
+    mistyped["changes"][0]["at"] = serde_json::json!(5);
+    assert!(!validator.is_valid(&mistyped));
+
+    let output = run_jira_against(&server, &["issues", "history", "PROJ-1", "-o", "text"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("  2024-01-16 09:00 +0100  To Do -> In Progress  Alice\n"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("  2024-01-20 15:30 +0100  In Progress -> Done   -\n"),
+        "{stdout}"
+    );
 }
 
 /// `issues create` grows keys when `--parent` or `--sprint` is passed, which is
@@ -3079,6 +3231,7 @@ const COMMANDS_WITH_A_CONFORMANCE_TEST: &[&str] = &[
     "issues delete",
     "issues delete-attachment",
     "issues download-attachment",
+    "issues history",
     "issues link",
     "issues link-types",
     "issues list",

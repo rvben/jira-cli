@@ -7,8 +7,9 @@ use wiremock::matchers::query_param;
 
 const JSW_SCHEMA: &str = "com.pyxis.greenhopper.jira:jsw-story-points";
 const FLOAT_SCHEMA: &str = "com.atlassian.jira.plugin.system.customfieldtypes:float";
-const DETAIL_FIELDS: &str = "summary,status,assignee,reporter,priority,issuetype,parent,description,labels,components,fixVersions,versions,created,updated,comment,issuelinks";
-const SEARCH_FIELDS: &str = "summary,status,assignee,priority,issuetype,parent,created,updated";
+const DETAIL_FIELDS: &str = "summary,status,assignee,reporter,priority,issuetype,parent,description,labels,components,fixVersions,versions,created,updated,resolution,resolutiondate,comment,issuelinks";
+const SEARCH_FIELDS: &str =
+    "summary,status,assignee,priority,issuetype,parent,created,updated,resolution,resolutiondate";
 
 fn run(server: &MockServer, api: u8, env: &[(&str, &str)], args: &[&str]) -> std::process::Output {
     let dir = TempDir::new().unwrap();
