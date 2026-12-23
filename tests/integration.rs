@@ -1867,6 +1867,33 @@ async fn search_users_v2_uses_username_param() {
     assert_eq!(users[0].account_id, "ruben");
 }
 
+#[tokio::test]
+async fn resolve_user_id_refuses_an_email_address_two_users_share() {
+    let server = MockServer::start().await;
+    let client = test_client(&server);
+
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/user/search"))
+        .and(query_param("query", "shared@example.com"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            { "accountId": "abc123", "displayName": "Alice Smith", "emailAddress": "shared@example.com" },
+            { "accountId": "def456", "displayName": "Bob Jones", "emailAddress": "Shared@Example.com" }
+        ])))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let error = client
+        .resolve_user_id("shared@example.com")
+        .await
+        .expect_err("neither user may be picked");
+    assert!(
+        matches!(&error, jira_cli::api::ApiError::InvalidInput(message)
+            if message.starts_with("Several Jira users share the e-mail address")),
+        "{error:?}"
+    );
+}
+
 // ── Issue links ───────────────────────────────────────────────────────────────
 
 #[tokio::test]
