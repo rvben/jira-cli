@@ -1,4 +1,4 @@
-.PHONY: build release nextest test test-e2e lint fmt check clean install release-patch release-minor release-major jira-start jira-stop jira-wait jira-logs jira-reset jira-backup jira-restore
+.PHONY: build release nextest test test-e2e lint fmt check clean install release-patch release-minor release-major jira-start jira-stop jira-wait jira-logs jira-reset jira-backup jira-restore coverage ci-tools
 
 build:
 	cargo build
@@ -43,6 +43,10 @@ lint:
 
 fmt:
 	cargo fmt
+
+# Coverage report (cobertura.xml) for Codecov. Requires cargo-tarpaulin.
+coverage:
+	cargo tarpaulin --out xml
 
 check: lint test
 
@@ -96,3 +100,11 @@ release-minor:
 
 release-major:
 	vership bump major
+
+# Runner setup for the dependency-update job: the toolchain rust-toolchain.toml
+# pins, as the default, and the cargo-nextest version .mise.toml pins.
+TOOLCHAIN := $(shell sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+ci-tools:
+	rustup toolchain install $(TOOLCHAIN) --profile minimal --component clippy,rustfmt
+	rustup default $(TOOLCHAIN)
+	cargo install cargo-nextest --version 0.9.143 --locked
