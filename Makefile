@@ -1,4 +1,4 @@
-.PHONY: build release nextest test test-e2e lint fmt check clean install release-patch release-minor release-major jira-start jira-stop jira-wait jira-logs jira-reset jira-backup jira-restore coverage ci-tools
+.PHONY: build release nextest test test-e2e lint msrv fmt check clean install release-patch release-minor release-major jira-start jira-stop jira-wait jira-logs jira-reset jira-backup jira-restore coverage ci-tools
 
 build:
 	cargo build
@@ -40,6 +40,12 @@ test-e2e: nextest
 lint:
 	cargo fmt -- --check
 	cargo clippy --all-targets -- -D warnings
+
+# The rust-version Cargo.toml declares, checked with that exact toolchain.
+MSRV := $(shell sed -n 's/^rust-version *= *"\(.*\)"/\1/p' Cargo.toml)
+
+msrv:
+	cargo +$(MSRV) check --locked --all-targets
 
 fmt:
 	cargo fmt
