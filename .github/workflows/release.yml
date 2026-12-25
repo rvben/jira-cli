@@ -98,12 +98,13 @@ jobs:
         shell: bash
         run: |
           uv venv "${RUNNER_TEMP}/build-venv"
-          uv pip install --python "${RUNNER_TEMP}/build-venv/bin/python" maturin ziglang
+          uv pip install --python "${RUNNER_TEMP}/build-venv/bin/python" maturin==1.14.1 ziglang==0.17.1
           echo "${RUNNER_TEMP}/build-venv/bin" >> "$GITHUB_PATH"
       - name: Build wheel (arm64 linux via maturin-action)
         if: matrix.target == 'aarch64-unknown-linux-gnu'
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
+          maturin-version: v1.14.1
           target: aarch64-unknown-linux-gnu
           args: --release --out dist
           manylinux: manylinux_2_28
@@ -162,7 +163,7 @@ jobs:
         shell: bash
         run: |
           uv venv "${RUNNER_TEMP}/build-venv"
-          uv pip install --python "${RUNNER_TEMP}/build-venv/bin/python" maturin
+          uv pip install --python "${RUNNER_TEMP}/build-venv/bin/python" maturin==1.14.1
           echo "${RUNNER_TEMP}/build-venv/bin" >> "$GITHUB_PATH"
       - name: Build sdist
         run: maturin sdist
